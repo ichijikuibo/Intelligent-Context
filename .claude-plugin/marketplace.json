@@ -1,0 +1,19 @@
+{
+  "name": "intelligent-context",
+  "owner": {
+    "name": "Intelligent Context"
+  },
+  "metadata": {
+    "description": "Claude Code plugins for the Intelligent Context project knowledge server."
+  },
+  "plugins": [
+    {
+      "name": "intelligent-context",
+      "source": "./claude-code-plugin",
+      "description": "Inject learned project knowledge into each prompt and extract new learnings from each turn, using an Intelligent Context server.",
+      "version": "0.1.0",
+      "category": "productivity",
+      "tags": ["context", "memory", "knowledge", "mcp"]
+    }
+  ]
+}

@@ -19,6 +19,7 @@ import { createModelsRouter } from './routes/models';
 import { createAuthRouter } from './routes/auth';
 import { createUsersRouter } from './routes/users';
 import { createMcpRouter } from '../mcp/route';
+import { createAgentHooksRouter } from './routes/agentHooks';
 import { projectsRepo } from '../db/repositories/projects';
 import { providersRepo } from '../db/repositories/providers';
 import { chunksRepo } from '../db/repositories/chunks';
@@ -108,6 +109,10 @@ export function createManagementApp(): express.Application {
   // with the per-user API key, so it is mounted outside the session-cookie
   // routes below.
   app.use('/mcp', createMcpRouter());
+
+  // Agent lifecycle hooks (Claude Code plugin): per-prompt context injection
+  // and post-turn learning extraction for clients that are not proxied.
+  app.use('/api/hooks', requireAuthenticated(), createAgentHooksRouter());
 
   // ── All routes below require authentication ──────────────────────
 

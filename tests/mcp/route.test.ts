@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   projectMembersRepo: {
     canAccessProject: vi.fn(),
   },
+  resolveRequestProject: vi.fn(),
   logger: {
     debug: vi.fn(),
     info: vi.fn(),
@@ -36,6 +37,10 @@ vi.mock('../../src/db/repositories/projects', () => ({
 
 vi.mock('../../src/db/repositories/projectMembers', () => ({
   projectMembersRepo: mocks.projectMembersRepo,
+}));
+
+vi.mock('../../src/proxy/middleware/projectDetect', () => ({
+  resolveRequestProject: mocks.resolveRequestProject,
 }));
 
 vi.mock('../../src/utils/logger', () => ({
@@ -161,6 +166,69 @@ describe('createMcpRouter', () => {
       const names = body.result.tools.map((tool: { name: string }) => tool.name);
       expect(names).toContain('search_project_context');
       expect(names).toContain('record_learning');
+    });
+  });
+
+  it('defaults tool calls to the project named by X-Project-Root', async () => {
+    mocks.attachAuthContext.mockResolvedValue(USER);
+    const workspace = makeProject('workspace-7');
+    mocks.resolveRequestProject.mockResolvedValue({ kind: 'project', project: workspace, source: 'header' });
+    mocks.projectsRepo.findById.mockImplementation(async (id: string) =>
+      id === 'workspace-7' ? workspace : makeProject(id),
+    );
+
+    await withTestServer(createApp(), async ({ request }) => {
+      const response = await request('/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: 'Bearer test-key',
+          'x-project-root': '/repos/workspace-7',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'search_knowledge', arguments: { query: 'auth' } },
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(mocks.resolveRequestProject).toHaveBeenCalledTimes(1);
+      expect(mocks.executeLearningTool).toHaveBeenCalledWith(
+        'ic_search',
+        expect.objectContaining({ query: 'auth' }),
+        expect.objectContaining({ projectId: 'workspace-7' }),
+      );
+    });
+  });
+
+  it('skips workspace detection when no workspace headers are sent', async () => {
+    mocks.attachAuthContext.mockResolvedValue(USER);
+
+    await withTestServer(createApp(), async ({ request }) => {
+      await request('/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: 'Bearer test-key',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 'search_knowledge', arguments: { query: 'auth' } },
+        }),
+      });
+
+      expect(mocks.resolveRequestProject).not.toHaveBeenCalled();
+      expect(mocks.executeLearningTool).toHaveBeenCalledWith(
+        'ic_search',
+        expect.anything(),
+        expect.objectContaining({ projectId: 'project-1' }),
+      );
     });
   });
 

@@ -44,6 +44,7 @@ export function detectIde(userAgent: string | null | undefined): string | null {
   if (ua.includes('cursor')) return 'Cursor';
   if (ua.includes('windsurf')) return 'Windsurf';
   if (ua.includes('vscode') || ua.includes('visual studio code')) return 'VS Code';
+  if (ua.includes('claude-code')) return 'Claude Code';
   if (ua.includes('intelligent-context')) return 'Intelligent Context';
 
   return null;

@@ -24,6 +24,7 @@ import { projectMembersRepo } from '../db/repositories/projectMembers';
 import type { PublicUser } from '../db/repositories/users';
 import { AppError } from '../utils/appErrors';
 import { logger } from '../utils/logger';
+import { rankProjectsForWorkspace } from '../proxy/middleware/projectDetect';
 
 export const MCP_SERVER_NAME = 'intelligent-context';
 export const MCP_SERVER_VERSION = '0.1.0';
@@ -42,7 +43,7 @@ WHY THIS MATTERS
 - When you learn something durable and reusable about the project, record it. It will be injected into future sessions for this project and for other people working on it. Knowledge you do not record is lost.
 
 HOW TO USE IT
-- Call \`list_projects\` first to get the project id, then pass that id as \`projectId\` to the other tools. If you omit \`projectId\`, the default project is used.
+- Call \`list_projects\` first, passing your working directory as \`workspacePath\`. Projects are shared by a team, so they are matched by \`pathPattern\` regex and name rather than one person's folder. If \`currentWorkspaceProjectId\` is set you can omit \`projectId\`; otherwise pass the \`suggestedProjectId\` (or the project you judge matches best) as \`projectId\` to the other tools. If you omit \`projectId\` with no match, the default project is used.
 - Before exploring an area, call \`search_project_context\` with a plain-language description of what you are about to work on — it runs the full selection pipeline and returns the most relevant knowledge.
 - Use \`search_knowledge\` for targeted keyword/regex lookups, and \`get_summary\` / \`get_chunk\` to read a specific result in full.
 - After reading source files, call \`record_learning\` with the durable project facts you discovered. Prefer several precise facts over one vague summary, and skip anything task-specific or already known.`;
@@ -161,7 +162,7 @@ async function runIcOp(
 
 const PROJECT_ID_FIELD = {
   description:
-    'Target project id from list_projects. Omit to use the default project.',
+    'Target project id from list_projects. Omit to use the project matched to this workspace, or the default project when none matched.',
 };
 
 /** Shared schema fragment for a batch of learnings. */
@@ -191,11 +192,29 @@ const LEARNING_ITEM = z.object({
  * The user is captured in a closure so tool handlers can resolve and authorize
  * the target project without threading credentials through the MCP protocol.
  */
-export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
+export interface McpServerOptions {
+  /**
+   * Project detected from the client's workspace headers (`X-Project-Root`,
+   * `X-IC-Project-Name`). When set, tools that omit `projectId` act on this
+   * project instead of the global default. Access must already be checked.
+   */
+  workspaceProjectId?: string;
+  /** Raw workspace root the client sent, used to rank projects in list_projects. */
+  workspaceRoot?: string;
+}
+
+export function createIntelligentContextMcpServer(
+  user: PublicUser,
+  options: McpServerOptions = {},
+): McpServer {
   const server = new McpServer(
     { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
     { instructions: MCP_SERVER_INSTRUCTIONS },
   );
+  const { workspaceProjectId, workspaceRoot } = options;
+  /** An explicit projectId wins; otherwise fall back to the detected workspace project. */
+  const pick = (projectId?: string): string | undefined =>
+    projectId?.trim() ? projectId : workspaceProjectId;
 
   server.registerTool(
     'list_projects',
@@ -203,26 +222,66 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       title: 'List projects',
       description:
         'List the projects whose stored knowledge you can access, with the id to pass as `projectId` to every other tool. ' +
-        'Call this first: it also tells you which project is the default, so you can omit `projectId` when there is only one.',
-      inputSchema: {},
+        'Projects are shared across a team, so a project is identified by its `pathPattern` (a case-insensitive regex over workspace paths) and name, not by one person\'s folder. ' +
+        'Pass your working directory as `workspacePath` to get the projects ranked by how well they match it, with a `suggestedProjectId`. ' +
+        'If `currentWorkspaceProjectId` is set, the workspace was already matched and omitting `projectId` uses it. ' +
+        'Otherwise pick the best match yourself from the patterns, names and root paths, and pass it as `projectId`.',
+      inputSchema: {
+        workspacePath: z
+          .string()
+          .optional()
+          .describe('Your current working directory, to rank projects against. Defaults to the path the client sent.'),
+      },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async () => {
+    async ({ workspacePath }) => {
       try {
         const [projects, defaultProject] = await Promise.all([
           projectsRepo.findAllForUser(user),
           projectsRepo.findDefault(),
         ]);
         const accessibleDefault = projects.find((project) => project.id === defaultProject?.id);
+        const workspaceProject = projects.find((project) => project.id === workspaceProjectId);
+        const rankAgainst = workspacePath?.trim() || workspaceRoot;
+        const matches = rankAgainst ? rankProjectsForWorkspace(projects, rankAgainst) : [];
+        const suggested = workspaceProject ?? matches[0]?.project;
+
+        let note: string;
+        if (workspaceProject) {
+          note = `This workspace matches "${workspaceProject.name}"; omitting projectId uses it.`;
+        } else if (matches.length > 0) {
+          note = `Best match for ${rankAgainst} is "${matches[0]!.project.name}" (${matches[0]!.reasons.join(', ')}). Pass its id as projectId.`;
+        } else if (rankAgainst) {
+          note =
+            `No project matches ${rankAgainst}. Pick one by name if it is clearly this codebase; otherwise omitting projectId uses the default project. ` +
+            'An admin can set a pathPattern on the project in the management UI so this workspace matches automatically.';
+        } else {
+          note = 'Pass a project "id" as projectId to the other tools. Omitting projectId uses the default project.';
+        }
+
         return jsonResult({
           projects: projects.map((project) => ({
             id: project.id,
             name: project.name,
+            pathPattern: project.pathPattern ?? null,
             rootPath: project.rootPath,
             isDefault: project.isDefault,
+            ...(project.id === workspaceProjectId ? { isCurrentWorkspace: true } : {}),
           })),
-          defaultProjectId: accessibleDefault?.id ?? projects[0]?.id ?? null,
-          note: 'Pass a project "id" as projectId to the other tools. Omitting projectId uses the default project.',
+          ...(rankAgainst
+            ? {
+                workspacePath: rankAgainst,
+                matches: matches.map((match) => ({
+                  projectId: match.project.id,
+                  name: match.project.name,
+                  reasons: match.reasons,
+                })),
+              }
+            : {}),
+          currentWorkspaceProjectId: workspaceProject?.id ?? null,
+          suggestedProjectId: suggested?.id ?? null,
+          defaultProjectId: workspaceProject?.id ?? accessibleDefault?.id ?? projects[0]?.id ?? null,
+          note,
         });
       } catch (error) {
         return errorResult(messageOf(error));
@@ -251,7 +310,7 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     async ({ projectId, query, includeBlocks }) =>
-      runIcTool(user, 'ic_select_context', { text: query, includeBlocks }, projectId),
+      runIcTool(user, 'ic_select_context', { text: query, includeBlocks }, pick(projectId)),
   );
 
   server.registerTool(
@@ -276,7 +335,7 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async ({ projectId, ...params }) => runIcTool(user, 'ic_search', params, projectId),
+    async ({ projectId, ...params }) => runIcTool(user, 'ic_search', params, pick(projectId)),
   );
 
   server.registerTool(
@@ -295,7 +354,7 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async ({ projectId, ...params }) => runIcTool(user, 'ic_list_categories', params, projectId),
+    async ({ projectId, ...params }) => runIcTool(user, 'ic_list_categories', params, pick(projectId)),
   );
 
   server.registerTool(
@@ -311,7 +370,7 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ projectId, summaryId }) => runIcTool(user, 'ic_get_summary', { summaryId }, projectId),
+    async ({ projectId, summaryId }) => runIcTool(user, 'ic_get_summary', { summaryId }, pick(projectId)),
   );
 
   server.registerTool(
@@ -327,7 +386,7 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ projectId, chunkId }) => runIcTool(user, 'ic_get_chunk', { chunkId }, projectId),
+    async ({ projectId, chunkId }) => runIcTool(user, 'ic_get_chunk', { chunkId }, pick(projectId)),
   );
 
   server.registerTool(
@@ -350,7 +409,7 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async ({ projectId, learnings }) => runIcTool(user, 'record_learning', { learnings }, projectId),
+    async ({ projectId, learnings }) => runIcTool(user, 'record_learning', { learnings }, pick(projectId)),
   );
 
   server.registerTool(
@@ -369,7 +428,7 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async ({ projectId, ...params }) => runIcTool(user, 'ic_create_chunk', params, projectId),
+    async ({ projectId, ...params }) => runIcTool(user, 'ic_create_chunk', params, pick(projectId)),
   );
 
   server.registerTool(
@@ -388,7 +447,7 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ projectId, ...params }) => runIcTool(user, 'ic_update_chunk', params, projectId),
+    async ({ projectId, ...params }) => runIcTool(user, 'ic_update_chunk', params, pick(projectId)),
   );
 
   server.registerTool(
@@ -409,7 +468,7 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async ({ projectId, ...data }) =>
-      runIcOp(user, { action: 'create', type: 'summary', data }, projectId),
+      runIcOp(user, { action: 'create', type: 'summary', data }, pick(projectId)),
   );
 
   server.registerTool(
@@ -431,7 +490,7 @@ export function createIntelligentContextMcpServer(user: PublicUser): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async ({ projectId, summaryId, ...data }) =>
-      runIcOp(user, { action: 'update', type: 'summary', id: summaryId, data }, projectId),
+      runIcOp(user, { action: 'update', type: 'summary', id: summaryId, data }, pick(projectId)),
   );
 
   return server;

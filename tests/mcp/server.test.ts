@@ -69,8 +69,8 @@ function makeProject(id: string, overrides: Record<string, unknown> = {}) {
 }
 
 /** Connect a client to a freshly built server over the in-memory transport. */
-async function connectClient() {
-  const server = createIntelligentContextMcpServer(USER);
+async function connectClient(options: Parameters<typeof createIntelligentContextMcpServer>[1] = {}) {
+  const server = createIntelligentContextMcpServer(USER, options);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test-client', version: '1.0.0' });
   await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
@@ -138,6 +138,47 @@ describe('createIntelligentContextMcpServer', () => {
 
     expect(body.projects.map((project: { id: string }) => project.id)).toEqual(['project-1', 'project-2']);
     expect(body.defaultProjectId).toBe('project-1');
+  });
+
+  it('ranks projects against a workspacePath and suggests the best match', async () => {
+    mocks.projectsRepo.findAllForUser.mockResolvedValue([
+      makeProject('default', { isDefault: true }),
+      makeProject('payments', { name: 'Payments', pathPattern: 'payments-api' }),
+      makeProject('web', { name: 'payments-api' }),
+    ]);
+    mocks.projectsRepo.findDefault.mockResolvedValue(makeProject('default', { isDefault: true }));
+
+    const { client } = await connectClient();
+    const result = await client.callTool({
+      name: 'list_projects',
+      arguments: { workspacePath: '/home/bob/code/payments-api' },
+    });
+    const body = parseToolText(result);
+
+    expect(body.suggestedProjectId).toBe('payments');
+    expect(body.currentWorkspaceProjectId).toBeNull();
+    expect(body.matches).toEqual([
+      { projectId: 'payments', name: 'Payments', reasons: ['path-pattern'] },
+      { projectId: 'web', name: 'payments-api', reasons: ['name'] },
+    ]);
+    expect(body.projects.find((p: { id: string }) => p.id === 'payments').pathPattern).toBe('payments-api');
+    expect(body.note).toMatch(/Best match/);
+  });
+
+  it('marks the header-detected workspace project as current', async () => {
+    mocks.projectsRepo.findAllForUser.mockResolvedValue([
+      makeProject('default', { isDefault: true }),
+      makeProject('payments', { pathPattern: 'payments-api' }),
+    ]);
+    mocks.projectsRepo.findDefault.mockResolvedValue(makeProject('default', { isDefault: true }));
+
+    const { client } = await connectClient({ workspaceProjectId: 'payments', workspaceRoot: 'C:/code/payments-api' });
+    const body = parseToolText(await client.callTool({ name: 'list_projects', arguments: {} }));
+
+    expect(body.currentWorkspaceProjectId).toBe('payments');
+    expect(body.suggestedProjectId).toBe('payments');
+    expect(body.workspacePath).toBe('C:/code/payments-api');
+    expect(body.projects.find((p: { id: string }) => p.id === 'payments').isCurrentWorkspace).toBe(true);
   });
 
   it('runs context selection for search_project_context', async () => {

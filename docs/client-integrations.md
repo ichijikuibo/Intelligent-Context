@@ -91,7 +91,7 @@ the correct route.
 | **Roo / Kilo Code** (VS Code ext) | n/a (is an ext) | ✅ OpenAI-compatible | ❌ | ✅ Yes | **2** — document | Lowest |
 | **Zed** | ✅ Rust extensions | ✅ OpenAI- and Anthropic-compatible `api_url` | ✅ `custom_headers` | ✅ Yes | **2** — document | Low |
 | **JetBrains AI Assistant** | ✅ Plugin SDK | ✅ "OpenAI-compatible" provider | ❌ not documented | ✅ Yes (MCP server) | **2** — document | Low |
-| **Claude Code** (CLI) | n/a | ✅ `ANTHROPIC_BASE_URL` | ✅ **`ANTHROPIC_CUSTOM_HEADERS`** | ✅ Yes | **2** — document (best-in-class) | **Lowest** |
+| **Claude Code** (CLI) | ✅ Plugin (hooks + MCP) | ✅ `ANTHROPIC_BASE_URL` | ✅ **`ANTHROPIC_CUSTOM_HEADERS`** | ✅ Yes | **1** — plugin done; base URL for API-key users | ✅ Shipped |
 | **Codex** (CLI) | n/a | ✅ `model_providers.<id>.base_url` | ✅ `http_headers` | ✅ Yes | **2** — once a `/v1/responses` route exists | Medium |
 | **Gemini CLI** | ✅ `gemini-extension.json` | ⚠️ Gemini/Vertex only | ⚠️ | ✅ Yes | **3** — MCP + extension | Medium |
 | **opencode** (CLI/TUI) | n/a | ✅ `provider.*.options.baseURL` | ✅ `options.headers` | ✅ Yes | **2** — document | **Lowest** |
@@ -264,6 +264,30 @@ Steps 1–3 are where the "slots in easily" instinct holds. Step 4 is a real chu
 still depends on the open `wire_api` question below.
 
 ---
+
+## Claude Code plugin ✅ done
+
+Claude Code is usually signed in with a Claude subscription, and Anthropic's terms do not allow
+routing subscription traffic through a third-party proxy. The plugin in
+[`claude-code-plugin/`](../claude-code-plugin/README.md) therefore reproduces the proxy's behaviour
+with **hooks** instead of intercepting model traffic:
+
+- `UserPromptSubmit` → `POST /api/hooks/context`: runs `selectContext` for the prompt and returns the
+  assembled block (capped at Claude Code's 10,000-character hook-context limit).
+- `Stop` (async) → `POST /api/hooks/extract`: sends the last turn (prompt, tool calls, truncated tool
+  results, reply) to the configured learning model via the same extraction path as separate-learning
+  mode in the proxy.
+- `SessionStart` → `POST /api/hooks/session-start`: a short orientation (project + knowledge areas).
+- The bundled MCP server sends `X-Project-Root`, and `/mcp` resolves it with the proxy's detection
+  chain, so MCP tools default to the workspace's project instead of the global default.
+- Workspace roots are matched by `rankProjectsForWorkspace`: the project's `pathPattern` regex first,
+  then the stored root path (ignoring slash style and case), then folder name. MCP and the hooks never
+  auto-create a project from an unmatched root, since every employee's checkout path differs.
+  `list_projects` takes a `workspacePath` and returns the ranked `matches` and a `suggestedProjectId`,
+  so the agent can choose when nothing matched automatically.
+
+API-key users can still point `ANTHROPIC_BASE_URL` at the proxy instead; the two should not be
+combined, or context would be injected twice.
 
 ## Surface 3 — MCP server (the universal fallback)
 

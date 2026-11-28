@@ -441,7 +441,7 @@ function finalizeGathererCompletion(
 // to the learning model with a prompt asking it to output learnings as a
 // JSON array, then persists the extracted learnings via deduplicateAndStore.
 
-interface SeparateLearningExtractionParams {
+export interface SeparateLearningExtractionParams {
   learningModel: string;
   /** The response payload or text to extract learnings from */
   responsePayload: unknown;
@@ -454,7 +454,7 @@ interface SeparateLearningExtractionParams {
   requestId: string;
 }
 
-async function performSeparateLearningExtraction(
+export async function performSeparateLearningExtraction(
   params: SeparateLearningExtractionParams
 ): Promise<void> {
   const { learningModel, visibleResponseText, projectId, sessionId, requestId } = params;
