@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
     findByName: vi.fn(),
     findAllWithPathPatterns: vi.fn(),
     findAllWithPathPatternsForUser: vi.fn(),
+    findAll: vi.fn(),
+    findAllForUser: vi.fn(),
     ensureDefaultProject: vi.fn(),
   },
   projectMembersRepo: {
@@ -33,7 +35,12 @@ vi.mock('../../src/utils/logger', () => ({
   logger: mocks.logger,
 }));
 
-import { projectDetectMiddleware } from '../../src/proxy/middleware/projectDetect';
+import {
+  projectDetectMiddleware,
+  resolveRequestProject,
+  rankProjectsForWorkspace,
+  pathPatternMatches,
+} from '../../src/proxy/middleware/projectDetect';
 import { getLastClientInfo, resetClientInfo } from '../../src/proxy/clientInfo';
 
 function makeReq(body: Record<string, unknown> = {}, headers: Record<string, unknown> = {}) {
@@ -67,6 +74,8 @@ describe('projectDetectMiddleware', () => {
     mocks.projectsRepo.findByName.mockResolvedValue(undefined);
     mocks.projectsRepo.findAllWithPathPatterns.mockResolvedValue([]);
     mocks.projectsRepo.findAllWithPathPatternsForUser.mockResolvedValue([]);
+    mocks.projectsRepo.findAll.mockReset().mockResolvedValue([]);
+    mocks.projectsRepo.findAllForUser.mockReset().mockResolvedValue([]);
     mocks.projectMembersRepo.canAccessProject.mockResolvedValue(true);
   });
 
@@ -265,5 +274,93 @@ describe('projectDetectMiddleware', () => {
     expect(client?.resolvedProjectName).toBe('intelligent-context');
     expect(client?.file).toBe('C:\\src\\intelligent-context\\src\\index.ts');
     expect(client?.branch).toBe('feat/vscode-provider');
+  });
+});
+function project(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    name: id,
+    rootPath: `/srv/${id}`,
+    pathPattern: null,
+    isDefault: false,
+    settings: '{}',
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+    summarizationLastRun: null,
+    analyzerLastRun: null,
+    ...overrides,
+  } as never;
+}
+
+describe('pathPatternMatches', () => {
+  it('matches regexes case-insensitively against Windows and POSIX roots', () => {
+    expect(pathPatternMatches('intelligent-context', ['C:\\Users\\Bob\\Intelligent-Context'])).toBe(true);
+    expect(pathPatternMatches('intelligent-context[\\/]', ['/home/ann/src/intelligent-context'])).toBe(true);
+    expect(pathPatternMatches('/src/billing/', ['D:\\src\\billing'])).toBe(true);
+    expect(pathPatternMatches('other-repo', ['/home/ann/intelligent-context'])).toBe(false);
+  });
+
+  it('treats an invalid regex as a literal substring', () => {
+    expect(pathPatternMatches('repo(', ['/x/repo(/y'])).toBe(true);
+    expect(pathPatternMatches(null, ['/x'])).toBe(false);
+  });
+});
+
+describe('rankProjectsForWorkspace', () => {
+  it('ranks pattern over root path over name, and drops non-matches', () => {
+    const projects = [
+      project('by-name', { name: 'app' }),
+      project('by-root', { rootPath: 'C:\\Work\\App' }),
+      project('by-pattern', { pathPattern: 'work[\\/]app' }),
+      project('unrelated', { pathPattern: 'billing' }),
+    ];
+    const ranked = rankProjectsForWorkspace(projects as never, 'c:/work/app');
+    expect(ranked.map((m) => m.project.id)).toEqual(['by-pattern', 'by-root', 'by-name']);
+    expect(ranked[0]!.reasons).toEqual(['path-pattern']);
+  });
+
+  it('prefers the more specific pattern', () => {
+    const ranked = rankProjectsForWorkspace(
+      [project('broad', { pathPattern: 'src' }), project('narrow', { pathPattern: 'src/payments-api' })] as never,
+      '/home/ann/src/payments-api',
+    );
+    expect(ranked[0]!.project.id).toBe('narrow');
+  });
+});
+
+describe('resolveRequestProject', () => {
+  const shared = project('shared', { pathPattern: 'payments-api', rootPath: '/home/original-author/payments-api' });
+
+  beforeEach(() => {
+    mocks.projectsRepo.findByRootPath.mockReset().mockResolvedValue(undefined);
+    mocks.projectsRepo.upsertByRootPath.mockReset();
+    mocks.projectsRepo.ensureDefaultProject.mockReset().mockResolvedValue(project('default', { isDefault: true }));
+    mocks.projectsRepo.findAll.mockReset().mockResolvedValue([shared]);
+    mocks.projectsRepo.findAllForUser.mockReset().mockResolvedValue([shared]);
+    mocks.projectsRepo.findByName.mockReset().mockResolvedValue(undefined);
+    mocks.projectsRepo.findAllWithPathPatterns.mockReset().mockResolvedValue([]);
+    mocks.projectsRepo.findAllWithPathPatternsForUser.mockReset().mockResolvedValue([]);
+    mocks.projectMembersRepo.canAccessProject.mockReset().mockResolvedValue(true);
+  });
+
+  it("matches a colleague's checkout by pathPattern instead of creating a project", async () => {
+    const result = await resolveRequestProject(makeReq({}, { 'x-project-root': 'C:\\Users\\Bob\\code\\payments-api' }));
+    expect(result).toMatchObject({ kind: 'project', project: { id: 'shared' }, source: 'header-path-pattern' });
+    expect(mocks.projectsRepo.upsertByRootPath).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the default project without auto-creating when autoCreate is off', async () => {
+    const result = await resolveRequestProject(
+      makeReq({}, { 'x-project-root': '/home/bob/unknown-repo' }),
+      { autoCreate: false },
+    );
+    expect(result).toMatchObject({ kind: 'project', project: { id: 'default' }, source: 'default' });
+    expect(mocks.projectsRepo.upsertByRootPath).not.toHaveBeenCalled();
+  });
+
+  it('still auto-creates an unmatched root for the proxy', async () => {
+    mocks.projectsRepo.upsertByRootPath.mockResolvedValue(project('new'));
+    const result = await resolveRequestProject(makeReq({}, { 'x-project-root': '/home/bob/unknown-repo' }));
+    expect(result).toMatchObject({ kind: 'project', project: { id: 'new' }, source: 'header' });
   });
 });

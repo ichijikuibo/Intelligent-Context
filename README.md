@@ -120,6 +120,15 @@ Install the companion extension from [`vscode-extension/`](vscode-extension/READ
 Intelligent Context as a chat model provider, auto-discovers your configured models, and sends the
 workspace/project headers for you — so no manual base-URL or model-ID entry is needed.
 
+**Claude Code (recommended — Intelligent Context plugin):**
+Install the plugin from [`claude-code-plugin/`](claude-code-plugin/README.md):
+```
+/plugin marketplace add ichijikuibo/Intelligent-Context
+/plugin install intelligent-context@intelligent-context
+```
+It uses hooks to inject learned context into each prompt and extract learnings from each turn, and bundles
+the MCP server. Model traffic is not proxied, so it works with a Claude subscription as well as an API key.
+
 **VS Code / Copilot Chat (manual):**
 Add to your VS Code settings:
 ```json
@@ -144,7 +153,7 @@ See [`docs/client-integrations.md`](docs/client-integrations.md) for per-client 
 clients can forward `X-IC-*` headers, and which integration surface (extension, base URL, or MCP)
 fits each one.
 
-**Project detection** — the proxy auto-registers projects. For precise detection, add the `X-Project-Root` header with your workspace path. The Intelligent Context VS Code extension sends `X-Project-Root`, `X-IC-Project-Name`, `X-IC-File`, and `X-IC-Branch` automatically. When a client cannot inject those headers, you can configure a project `pathPattern` in the management UI so file paths mentioned in requests can be matched as a fallback.
+**Project detection** — for shared, multi-user setups, give each project a `pathPattern` regex in the management UI; workspace paths sent in `X-Project-Root` are matched against it first, so colleagues with different checkout paths land in the same project. When nothing matches, the proxy auto-registers the folder as a new project (the Claude Code plugin and MCP server never do; they fall back to the default project and let the agent choose via `list_projects`). For precise detection, add the `X-Project-Root` header with your workspace path. The Intelligent Context VS Code extension sends `X-Project-Root`, `X-IC-Project-Name`, `X-IC-File`, and `X-IC-Branch` automatically. When a client cannot inject those headers, you can configure a project `pathPattern` in the management UI so file paths mentioned in requests can be matched as a fallback.
 
 **Localization** — the management UI and management/proxy error responses support locale negotiation. The recommended path is the `X-IC-Locale` header, with `Accept-Language` and the UI language selector as fallbacks. Built-in locales are English (`en`), Spanish (`es`), and Irish (`ga`). Locale catalogs are split into individual files under `src/i18n/locales/` and registered in `src/i18n/messages.ts`.
 

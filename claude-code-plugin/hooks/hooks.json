@@ -1,0 +1,44 @@
+{
+  "description": "Intelligent Context: orientation at session start, context injection per prompt, learning extraction after each turn.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/ic-hook.mjs", "session-start"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/ic-hook.mjs", "context"],
+            "timeout": 25,
+            "statusMessage": "Fetching project context"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/ic-hook.mjs", "extract"],
+            "async": true,
+            "timeout": 40
+          }
+        ]
+      }
+    ]
+  }
+}

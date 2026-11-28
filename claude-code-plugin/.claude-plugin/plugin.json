@@ -1,0 +1,58 @@
+{
+  "name": "intelligent-context",
+  "version": "0.1.0",
+  "description": "Connects Claude Code to an Intelligent Context server: injects learned project knowledge into each prompt and extracts new learnings from each turn, without proxying your model traffic.",
+  "author": {
+    "name": "Intelligent Context"
+  },
+  "homepage": "https://github.com/ichijikuibo/Intelligent-Context/tree/main/claude-code-plugin",
+  "repository": "https://github.com/ichijikuibo/Intelligent-Context",
+  "keywords": ["context", "memory", "knowledge", "learning", "mcp"],
+  "userConfig": {
+    "management_url": {
+      "type": "string",
+      "title": "Management URL",
+      "description": "Base URL of the Intelligent Context management API (the port that serves /ui and /mcp).",
+      "default": "http://localhost:9090",
+      "required": true
+    },
+    "api_key": {
+      "type": "string",
+      "title": "API key",
+      "description": "Your Intelligent Context API key, from the management UI under My API Keys.",
+      "sensitive": true,
+      "required": true
+    },
+    "inject_context": {
+      "type": "boolean",
+      "title": "Inject context",
+      "description": "Attach relevant stored project knowledge to each prompt.",
+      "default": true
+    },
+    "extract_learnings": {
+      "type": "boolean",
+      "title": "Extract learnings",
+      "description": "After each turn, send it to the server so its learning model can record durable project facts.",
+      "default": true
+    },
+    "max_context_chars": {
+      "type": "number",
+      "title": "Max context characters",
+      "description": "Upper bound on knowledge injected per prompt. Claude Code caps hook context at 10,000 characters.",
+      "default": 9500,
+      "min": 500,
+      "max": 9500
+    }
+  },
+  "mcpServers": {
+    "intelligent-context": {
+      "type": "http",
+      "url": "${user_config.management_url}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${user_config.api_key}",
+        "X-Project-Root": "${CLAUDE_PROJECT_DIR}",
+        "User-Agent": "intelligent-context-claude-code-plugin/0.1.0"
+      }
+    }
+  }
+}

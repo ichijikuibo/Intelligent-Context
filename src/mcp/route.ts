@@ -18,12 +18,52 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createIntelligentContextMcpServer } from './server';
 import { attachAuthContext } from '../auth/context';
 import { logger } from '../utils/logger';
+import { resolveRequestProject } from '../proxy/middleware/projectDetect';
 
 const JSON_RPC_METHOD_NOT_ALLOWED = {
   jsonrpc: '2.0' as const,
   error: { code: -32000, message: 'Method not allowed.' },
   id: null,
 };
+
+function headerValue(req: Request, name: string): string | undefined {
+  const value = req.headers[name];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+/** True when the client sent any header the project detection chain reads. */
+export function hasWorkspaceHeaders(req: Request): boolean {
+  return ['x-project-root', 'x-workspace-root', 'x-ic-project-name'].some((name) => {
+    const value = req.headers[name];
+    return typeof value === 'string' && value.trim().length > 0;
+  });
+}
+
+/**
+ * Resolve the project the client's workspace headers point at, using the same
+ * detection chain as the proxy. Clients such as the Claude Code plugin send
+ * `X-Project-Root` so tools act on the right project without a `projectId`.
+ * Returns undefined when no headers were sent or the project is not accessible,
+ * in which case tools fall back to the default project as before.
+ */
+async function detectWorkspaceProject(req: Request): Promise<string | undefined> {
+  if (!hasWorkspaceHeaders(req)) return undefined;
+  try {
+    // No auto-create: colleagues' checkouts live at different paths, so an
+    // unmatched root must not spawn a per-person project. The default-project
+    // fallback is not a workspace match either; the agent picks via list_projects.
+    const resolution = await resolveRequestProject(req, { autoCreate: false });
+    if (resolution.kind === 'project' && resolution.source !== 'default') return resolution.project.id;
+    if (resolution.kind === 'forbidden') {
+      logger.info('MCP workspace header points at a project the caller cannot access');
+    }
+  } catch (error) {
+    logger.warn('MCP workspace project detection failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  return undefined;
+}
 
 /**
  * Authenticate the caller and return the MCP router.
@@ -47,7 +87,9 @@ export function createMcpRouter(): Router {
     }
 
     // Stateless mode: a new server + transport per request.
-    const server = createIntelligentContextMcpServer(user);
+    const workspaceProjectId = await detectWorkspaceProject(req);
+    const workspaceRoot = headerValue(req, 'x-project-root') ?? headerValue(req, 'x-workspace-root');
+    const server = createIntelligentContextMcpServer(user, { workspaceProjectId, workspaceRoot });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
