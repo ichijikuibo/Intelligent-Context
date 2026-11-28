@@ -1,7 +1,7 @@
 # Intelligent Context — Claude Code plugin
 
 > **This plugin has no functionality on its own.** It connects Claude Code to an
-> [Intelligent Context](https://github.com/ichijikuibo/Intelligent-coding-context)
+> [Intelligent Context](https://github.com/ichijikuibo/Intelligent-Context)
 > server, which must be installed and running separately.
 
 The proxy integration needs Claude Code's model traffic to go through Intelligent
@@ -30,7 +30,7 @@ knowledge on demand) and a **skill** that tells Claude when to use it.
 In Claude Code:
 
 ```
-/plugin marketplace add ichijikuibo/Intelligent-coding-context
+/plugin marketplace add ichijikuibo/Intelligent-Context
 /plugin install intelligent-context@intelligent-context
 ```
 

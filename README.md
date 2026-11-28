@@ -123,7 +123,7 @@ workspace/project headers for you — so no manual base-URL or model-ID entry is
 **Claude Code (recommended — Intelligent Context plugin):**
 Install the plugin from [`claude-code-plugin/`](claude-code-plugin/README.md):
 ```
-/plugin marketplace add ichijikuibo/Intelligent-coding-context
+/plugin marketplace add ichijikuibo/Intelligent-Context
 /plugin install intelligent-context@intelligent-context
 ```
 It uses hooks to inject learned context into each prompt and extract learnings from each turn, and bundles

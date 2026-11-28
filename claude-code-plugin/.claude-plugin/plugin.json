@@ -5,8 +5,8 @@
   "author": {
     "name": "Intelligent Context"
   },
-  "homepage": "https://github.com/ichijikuibo/Intelligent-coding-context/tree/main/claude-code-plugin",
-  "repository": "https://github.com/ichijikuibo/Intelligent-coding-context",
+  "homepage": "https://github.com/ichijikuibo/Intelligent-Context/tree/main/claude-code-plugin",
+  "repository": "https://github.com/ichijikuibo/Intelligent-Context",
   "keywords": ["context", "memory", "knowledge", "learning", "mcp"],
   "userConfig": {
     "management_url": {

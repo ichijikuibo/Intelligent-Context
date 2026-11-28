@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Intelligent Context hook runner for Claude Code.
  *
